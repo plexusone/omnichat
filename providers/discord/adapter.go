@@ -31,6 +31,9 @@ type Provider struct {
 	// Voice support
 	voiceManager *VoiceManager
 	voiceConfig  *VoiceConfig
+
+	// Slash commands (RMI-OMNIAGENT-013), registered on Connect.
+	commands []*discordgo.ApplicationCommand
 }
 
 // Config configures the Discord provider.
@@ -41,6 +44,13 @@ type Config struct {
 
 	// Voice configuration (optional)
 	Voice *VoiceConfig
+
+	// Commands are slash (application) commands to register on Connect.
+	// Guild-scoped (instant propagation) when GuildID is set, global
+	// (up to ~1 hour to propagate) otherwise. Invocations are routed
+	// through the same OnMessage handler as regular text messages — see
+	// handleInteraction's doc comment.
+	Commands []*discordgo.ApplicationCommand
 }
 
 // New creates a new Discord provider.
@@ -57,6 +67,7 @@ func New(config Config) (*Provider, error) {
 		guildID:     config.GuildID,
 		logger:      config.Logger,
 		voiceConfig: config.Voice,
+		commands:    config.Commands,
 	}, nil
 }
 
@@ -103,9 +114,22 @@ func (p *Provider) Connect(ctx context.Context) error {
 		p.voiceManager.RegisterHandlers(p.session)
 	}
 
+	// Slash commands (RMI-OMNIAGENT-013): interaction handler is
+	// registered unconditionally (cheap, no-ops for bots with no
+	// commands configured) so it's wired even if Commands is set after
+	// New via a future SetCommands-style API.
+	p.session.AddHandler(p.handleInteraction)
+
 	// Open connection
 	if err := p.session.Open(); err != nil {
 		return fmt.Errorf("open discord session: %w", err)
+	}
+
+	if err := p.registerCommands(); err != nil {
+		// Non-fatal: the bot is otherwise fully connected, and a partial
+		// command-registration failure shouldn't take down the whole
+		// provider — commands are additive functionality.
+		p.logger.Error("slash command registration failed", "error", err)
 	}
 
 	p.logger.Info("discord bot connected", "user", p.session.State.User.Username)
