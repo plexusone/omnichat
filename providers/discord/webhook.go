@@ -68,6 +68,20 @@ func (p *Provider) WebhookHandler(publicKeyHex string) (http.Handler, error) {
 			})
 
 		case discordgo.InteractionApplicationCommand:
+			// RMI-OMNIAGENT-015: same guild scoping as the WebSocket path
+			// (handleInteraction/MessageCreate). Discord still requires a
+			// response either way — Ping/Pong aside, there is no "silently
+			// drop" option over HTTP — so a disallowed guild still gets
+			// acknowledged, just with a neutral message and no dispatch
+			// into the agent pipeline.
+			if !p.allowedGuild(interaction.GuildID) {
+				writeInteractionResponse(w, &discordgo.InteractionResponse{
+					Type: discordgo.InteractionResponseChannelMessageWithSource,
+					Data: &discordgo.InteractionResponseData{Content: "This bot is not available in this server."},
+				})
+				return
+			}
+
 			data := interaction.ApplicationCommandData()
 			content := formatCommandContent(data)
 

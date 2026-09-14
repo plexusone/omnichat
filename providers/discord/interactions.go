@@ -50,6 +50,11 @@ func (p *Provider) handleInteraction(s *discordgo.Session, ic *discordgo.Interac
 		return
 	}
 
+	// RMI-OMNIAGENT-015: same guild scoping as the message handler.
+	if !p.allowedGuild(ic.GuildID) {
+		return
+	}
+
 	// Extracted once: ApplicationCommandData() panics unless Type ==
 	// InteractionApplicationCommand, which the check above guarantees
 	// here but not in convertInteraction taken in isolation — pass the

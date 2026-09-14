@@ -92,6 +92,13 @@ func (p *Provider) Connect(ctx context.Context) error {
 			return
 		}
 
+		// RMI-OMNIAGENT-015: a configured GuildID scopes the bot to one
+		// server — messages from any other guild are dropped. DMs
+		// (m.GuildID == "") always pass; see allowedGuild's doc comment.
+		if !p.allowedGuild(m.GuildID) {
+			return
+		}
+
 		if p.messageHandler != nil {
 			msg := p.convertIncoming(m)
 			if err := p.messageHandler(ctx, msg); err != nil {
@@ -100,11 +107,16 @@ func (p *Provider) Connect(ctx context.Context) error {
 		}
 	})
 
+	// Message-edited/deleted/reaction events (RMI-OMNIAGENT-015).
+	p.registerEventHandlers()
+
 	// Set intents
 	intents := discordgo.IntentsGuildMessages |
 		discordgo.IntentsDirectMessages |
 		discordgo.IntentsMessageContent |
-		discordgo.IntentsGuildVoiceStates
+		discordgo.IntentsGuildVoiceStates |
+		discordgo.IntentsGuildMessageReactions |
+		discordgo.IntentsDirectMessageReactions
 
 	p.session.Identify.Intents = intents
 

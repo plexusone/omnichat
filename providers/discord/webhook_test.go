@@ -210,3 +210,56 @@ func TestWebhookHandler_UnhandledInteractionType(t *testing.T) {
 		t.Errorf("status = %d, want 200 for an unhandled-but-acknowledged interaction type", rec.Code)
 	}
 }
+
+func TestWebhookHandler_GuildScoping(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+
+	var dispatched bool
+	p := &Provider{
+		logger:  slog.Default(),
+		guildID: "allowed-guild",
+		messageHandler: func(ctx context.Context, msg provider.IncomingMessage) error {
+			dispatched = true
+			return nil
+		},
+	}
+	h, err := p.WebhookHandler(hex.EncodeToString(pub))
+	if err != nil {
+		t.Fatalf("WebhookHandler: %v", err)
+	}
+
+	interaction := discordgo.Interaction{
+		ID:        "int-1",
+		ChannelID: "chan-1",
+		GuildID:   "other-guild",
+		Type:      discordgo.InteractionApplicationCommand,
+		Member:    &discordgo.Member{User: &discordgo.User{ID: "u1"}},
+		Data:      discordgo.ApplicationCommandInteractionData{Name: "ask"},
+	}
+	body, err := json.Marshal(interaction)
+	if err != nil {
+		t.Fatalf("marshal interaction: %v", err)
+	}
+
+	req := signedRequest(t, priv, body)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (still acknowledged even when disallowed)", rec.Code)
+	}
+	if dispatched {
+		t.Error("messageHandler was dispatched for a disallowed guild, want it skipped")
+	}
+
+	var resp discordgo.InteractionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Data == nil || resp.Data.Content == "" {
+		t.Error("expected a non-empty neutral acknowledgement content")
+	}
+}
