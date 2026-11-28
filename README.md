@@ -36,12 +36,13 @@ A Go library providing a unified interface for messaging platforms.
 - ⌨️ **Interactive UI** - Telegram inline keyboards, Web App buttons
 - 📢 **Newsletters** - WhatsApp Channel/Newsletter support with reactions
 - 🧪 **Mock Provider** - Built-in testing support with message simulation
+- 🔔 **Notices** - Post alerts to a Slack or Discord incoming webhook with no bot or connection (`notify`)
 
 ## Providers
 
 | Provider | Package | Features |
 |----------|---------|----------|
-| Discord | `providers/discord` | Guilds, DMs, threads, media, voice channels |
+| Discord | `providers/discord` | Guilds, DMs, threads, media, voice channels, slash commands, HTTP interactions endpoint |
 | Telegram | `providers/telegram` | Groups, channels, inline keyboards, Web App, media |
 | WhatsApp | `providers/whatsapp` | QR auth, voice notes, newsletters, reactions, media |
 | Slack | `providers/slack` | Socket Mode, channels, threads, unfurl controls |
@@ -285,6 +286,36 @@ router.Send(ctx, "whatsapp", chatID, provider.OutgoingMessage{
     }},
 })
 ```
+
+## Notices
+
+Package `notify` posts short notices, such as operational alerts, to an
+incoming webhook. The URL is the whole configuration and decides the
+service, so moving an alert from Slack to Discord changes only the URL:
+
+```go
+import "github.com/plexusone/omnichat/notify"
+
+n, err := notify.NewWebhook(os.Getenv("ALERT_WEBHOOK_URL"))
+if err != nil {
+    return err
+}
+err = n.Notify(ctx, notify.Notice{
+    Title:  "Sign-in mail halted",
+    Text:   "The hourly budget was used up.",
+    Fields: []notify.Field{{Name: "Sent", Value: "20 of 20"}},
+    Level:  notify.LevelCritical,
+})
+```
+
+| Host | Service |
+|------|---------|
+| `hooks.slack.com` | Slack incoming webhook |
+| `discord.com/api/webhooks/…` | Discord channel webhook (mentions disabled) |
+| anything else | generic JSON: `title`, `text`, `level`, `fields` |
+
+A webhook URL is a credential, so keep it in the environment. Errors never
+include it. See [Notices](https://plexusone.github.io/omnichat/reference/notify/).
 
 ## Testing
 

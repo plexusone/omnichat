@@ -2,9 +2,11 @@
 package discord
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
@@ -29,6 +31,9 @@ type Provider struct {
 	// Voice support
 	voiceManager *VoiceManager
 	voiceConfig  *VoiceConfig
+
+	// Slash commands (RMI-OMNIAGENT-013), registered on Connect.
+	commands []*discordgo.ApplicationCommand
 }
 
 // Config configures the Discord provider.
@@ -39,6 +44,13 @@ type Config struct {
 
 	// Voice configuration (optional)
 	Voice *VoiceConfig
+
+	// Commands are slash (application) commands to register on Connect.
+	// Guild-scoped (instant propagation) when GuildID is set, global
+	// (up to ~1 hour to propagate) otherwise. Invocations are routed
+	// through the same OnMessage handler as regular text messages — see
+	// handleInteraction's doc comment.
+	Commands []*discordgo.ApplicationCommand
 }
 
 // New creates a new Discord provider.
@@ -55,6 +67,7 @@ func New(config Config) (*Provider, error) {
 		guildID:     config.GuildID,
 		logger:      config.Logger,
 		voiceConfig: config.Voice,
+		commands:    config.Commands,
 	}, nil
 }
 
@@ -79,6 +92,13 @@ func (p *Provider) Connect(ctx context.Context) error {
 			return
 		}
 
+		// RMI-OMNIAGENT-015: a configured GuildID scopes the bot to one
+		// server — messages from any other guild are dropped. DMs
+		// (m.GuildID == "") always pass; see allowedGuild's doc comment.
+		if !p.allowedGuild(m.GuildID) {
+			return
+		}
+
 		if p.messageHandler != nil {
 			msg := p.convertIncoming(m)
 			if err := p.messageHandler(ctx, msg); err != nil {
@@ -87,11 +107,16 @@ func (p *Provider) Connect(ctx context.Context) error {
 		}
 	})
 
+	// Message-edited/deleted/reaction events (RMI-OMNIAGENT-015).
+	p.registerEventHandlers()
+
 	// Set intents
 	intents := discordgo.IntentsGuildMessages |
 		discordgo.IntentsDirectMessages |
 		discordgo.IntentsMessageContent |
-		discordgo.IntentsGuildVoiceStates
+		discordgo.IntentsGuildVoiceStates |
+		discordgo.IntentsGuildMessageReactions |
+		discordgo.IntentsDirectMessageReactions
 
 	p.session.Identify.Intents = intents
 
@@ -101,9 +126,22 @@ func (p *Provider) Connect(ctx context.Context) error {
 		p.voiceManager.RegisterHandlers(p.session)
 	}
 
+	// Slash commands (RMI-OMNIAGENT-013): interaction handler is
+	// registered unconditionally (cheap, no-ops for bots with no
+	// commands configured) so it's wired even if Commands is set after
+	// New via a future SetCommands-style API.
+	p.session.AddHandler(p.handleInteraction)
+
 	// Open connection
 	if err := p.session.Open(); err != nil {
 		return fmt.Errorf("open discord session: %w", err)
+	}
+
+	if err := p.registerCommands(); err != nil {
+		// Non-fatal: the bot is otherwise fully connected, and a partial
+		// command-registration failure shouldn't take down the whole
+		// provider — commands are additive functionality.
+		p.logger.Error("slash command registration failed", "error", err)
 	}
 
 	p.logger.Info("discord bot connected", "user", p.session.State.User.Username)
@@ -127,13 +165,36 @@ func (p *Provider) Send(ctx context.Context, channelID string, msg provider.Outg
 		return fmt.Errorf("discord session not connected")
 	}
 
+	files, embeds, extraContent := buildMediaAttachments(msg.Media)
+
 	// Content over the limit must be sent as multiple messages; agent replies
-	// routinely exceed it.
-	chunks := splitMessage(msg.Content, maxMessageLength)
+	// routinely exceed it. Any content generated for remote (URL-only)
+	// non-image media that Discord can only render via client-side link
+	// unfurling is appended before chunking so it isn't dropped or, if
+	// long, doesn't silently exceed the per-message limit on its own.
+	content := msg.Content
+	if extraContent != "" {
+		if content != "" {
+			content += "\n" + extraContent
+		} else {
+			content = extraContent
+		}
+	}
+	chunks := splitMessage(content, maxMessageLength)
 
 	for i, chunk := range chunks {
 		data := &discordgo.MessageSend{
 			Content: chunk,
+		}
+
+		// Files and embeds are attachments on the message itself, not the
+		// text — they only belong on one of the (possibly several) chunked
+		// messages. The first chunk carries them since it's the one most
+		// likely to exist (a media-only send may have empty Content and
+		// therefore just the one chunk).
+		if i == 0 {
+			data.Files = files
+			data.Embeds = embeds
 		}
 
 		// Only the first message carries the reference; repeating it would
@@ -149,7 +210,93 @@ func (p *Provider) Send(ctx context.Context, channelID string, msg provider.Outg
 		}
 	}
 
+	// Media-only sends (no Content, no extraContent) with no files/embeds
+	// either would otherwise never call ChannelMessageSendComplex at all,
+	// since splitMessage("", ...) returns a single empty chunk which the
+	// loop above still sends — this is intentional: an OutgoingMessage
+	// with only Files/Embeds set is a valid, common case (e.g. an
+	// agent-generated image with no caption).
+
 	return nil
+}
+
+// buildMediaAttachments maps OutgoingMessage.Media into the pieces
+// discordgo's MessageSend accepts:
+//
+//   - Media with raw Data becomes a discordgo.File attachment, regardless
+//     of type — Discord automatically renders image/video/audio previews
+//     for message attachments, so no per-type special-casing is needed.
+//   - Media with only a URL and MediaTypeImage becomes a MessageEmbed
+//     (Image field, Caption as Description) — bot-sent image embeds are
+//     well-supported and let a caption travel with the image.
+//   - Media with only a URL and any other type has no reliable
+//     manually-constructed embed equivalent (Discord's embed "video"
+//     field is populated by Discord's own link-unfurling and is not
+//     reliably renderable from a bot-set value) — the URL is returned as
+//     extraContent instead, to be appended to the message text, where
+//     Discord's client-side unfurl handles the preview.
+func buildMediaAttachments(media []provider.Media) (files []*discordgo.File, embeds []*discordgo.MessageEmbed, extraContent string) {
+	var urlLines []string
+	for i, m := range media {
+		switch {
+		case len(m.Data) > 0:
+			files = append(files, &discordgo.File{
+				Name:        attachmentFilename(m, i),
+				ContentType: m.MimeType,
+				Reader:      bytes.NewReader(m.Data),
+			})
+		case m.URL != "" && m.Type == provider.MediaTypeImage:
+			embeds = append(embeds, &discordgo.MessageEmbed{
+				Image:       &discordgo.MessageEmbedImage{URL: m.URL},
+				Description: m.Caption,
+			})
+		case m.URL != "":
+			urlLines = append(urlLines, m.URL)
+		}
+	}
+	return files, embeds, strings.Join(urlLines, "\n")
+}
+
+// attachmentFilename returns media.Filename if set, otherwise a
+// deterministic fallback ("attachment-N.ext") derived from its position
+// and, where recognizable, its MIME type — discordgo.File.Name must be
+// non-empty.
+func attachmentFilename(m provider.Media, index int) string {
+	if m.Filename != "" {
+		return m.Filename
+	}
+	name := "attachment-" + strconv.Itoa(index)
+	if ext := extensionForMimeType(m.MimeType); ext != "" {
+		name += ext
+	}
+	return name
+}
+
+// extensionForMimeType returns a plausible file extension for common MIME
+// types, or "" if unrecognized. This is a display-name convenience only —
+// discordgo.File.ContentType (set separately) is what actually governs
+// how Discord treats the upload, not the filename extension.
+func extensionForMimeType(mimeType string) string {
+	switch {
+	case strings.HasPrefix(mimeType, "image/png"):
+		return ".png"
+	case strings.HasPrefix(mimeType, "image/jpeg"), strings.HasPrefix(mimeType, "image/jpg"):
+		return ".jpg"
+	case strings.HasPrefix(mimeType, "image/gif"):
+		return ".gif"
+	case strings.HasPrefix(mimeType, "image/webp"):
+		return ".webp"
+	case strings.HasPrefix(mimeType, "video/mp4"):
+		return ".mp4"
+	case strings.HasPrefix(mimeType, "audio/mpeg"), strings.HasPrefix(mimeType, "audio/mp3"):
+		return ".mp3"
+	case strings.HasPrefix(mimeType, "audio/ogg"):
+		return ".ogg"
+	case strings.HasPrefix(mimeType, "application/pdf"):
+		return ".pdf"
+	default:
+		return ""
+	}
 }
 
 // splitMessage splits content into chunks of at most maxLen characters,
@@ -252,12 +399,52 @@ func (p *Provider) convertIncoming(m *discordgo.MessageCreate) provider.Incoming
 		SenderID:     m.Author.ID,
 		SenderName:   m.Author.Username,
 		Content:      m.Content,
+		Media:        convertAttachments(m.Attachments),
 		ReplyTo:      getReplyTo(m),
 		Timestamp:    m.Timestamp,
 		Metadata: map[string]any{
 			"guild_id":      m.GuildID,
 			"discriminator": m.Author.Discriminator,
 		},
+	}
+}
+
+// convertAttachments maps Discord message attachments to provider.Media.
+// Attachments are always remote (Discord-hosted URLs) at this point —
+// downloading the bytes, if a caller needs them, is left to the caller
+// rather than done unconditionally here, since not every consumer of an
+// IncomingMessage needs the media bytes and a fetch-on-receive would be a
+// surprising, unavoidable network call for callers that don't.
+func convertAttachments(attachments []*discordgo.MessageAttachment) []provider.Media {
+	if len(attachments) == 0 {
+		return nil
+	}
+	media := make([]provider.Media, 0, len(attachments))
+	for _, a := range attachments {
+		media = append(media, provider.Media{
+			Type:     mediaTypeForContentType(a.ContentType),
+			URL:      a.URL,
+			MimeType: a.ContentType,
+			Filename: a.Filename,
+		})
+	}
+	return media
+}
+
+// mediaTypeForContentType maps a MIME type's top-level type to a
+// provider.MediaType, defaulting to MediaTypeDocument for anything that
+// isn't recognizably image/video/audio (e.g. application/pdf, text/plain,
+// or an attachment with no reported content type at all).
+func mediaTypeForContentType(contentType string) provider.MediaType {
+	switch {
+	case strings.HasPrefix(contentType, "image/"):
+		return provider.MediaTypeImage
+	case strings.HasPrefix(contentType, "video/"):
+		return provider.MediaTypeVideo
+	case strings.HasPrefix(contentType, "audio/"):
+		return provider.MediaTypeAudio
+	default:
+		return provider.MediaTypeDocument
 	}
 }
 
