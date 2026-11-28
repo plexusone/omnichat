@@ -4,6 +4,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"strconv"
 	"time"
@@ -22,12 +23,23 @@ type Provider struct {
 	eventHandler    provider.EventHandler
 	callbackHandler CallbackHandler
 	webAppHandler   WebAppDataHandler
+
+	// maxMediaBytes bounds a downloaded attachment.
+	maxMediaBytes int64
+	// fetchFile opens a file's contents; nil uses the bot's File.
+	fetchFile func(*telebot.File) (io.ReadCloser, error)
 }
 
 // Config configures the Telegram provider.
 type Config struct {
 	Token  string
 	Logger *slog.Logger
+
+	// MaxMediaBytes bounds the size of an attachment the provider downloads
+	// into IncomingMessage.Media. A larger one arrives without Data.
+	// Default: DefaultMaxMediaBytes, the Bot API's download limit;
+	// negative downloads none.
+	MaxMediaBytes int64
 }
 
 // New creates a new Telegram provider.
@@ -39,9 +51,14 @@ func New(config Config) (*Provider, error) {
 		config.Logger = slog.Default()
 	}
 
+	if config.MaxMediaBytes == 0 {
+		config.MaxMediaBytes = DefaultMaxMediaBytes
+	}
+
 	return &Provider{
-		token:  config.Token,
-		logger: config.Logger,
+		token:         config.Token,
+		logger:        config.Logger,
+		maxMediaBytes: config.MaxMediaBytes,
 	}, nil
 }
 
@@ -71,6 +88,19 @@ func (p *Provider) Connect(ctx context.Context) error {
 		}
 
 		msg := p.convertIncoming(c.Message())
+		return p.messageHandler(ctx, msg)
+	})
+
+	// Photos, voice notes, audio, video, documents, animations and
+	// stickers: OnMedia fires for each kind no specific handler takes.
+	p.bot.Handle(telebot.OnMedia, func(c telebot.Context) error {
+		if p.messageHandler == nil {
+			return nil
+		}
+
+		m := c.Message()
+		msg := p.convertIncoming(m)
+		msg.Media = p.incomingMedia(ctx, m)
 		return p.messageHandler(ctx, msg)
 	})
 
@@ -372,7 +402,7 @@ func (p *Provider) convertIncoming(msg *telebot.Message) provider.IncomingMessag
 		ChatType:     chatType,
 		SenderID:     fmt.Sprintf("%d", msg.Sender.ID),
 		SenderName:   senderName,
-		Content:      msg.Text,
+		Content:      messageText(msg),
 		Timestamp:    msg.Time(),
 		Metadata: map[string]any{
 			"chat_title": msg.Chat.Title,
