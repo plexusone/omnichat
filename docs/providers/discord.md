@@ -25,9 +25,10 @@ p, err := discord.New(discord.Config{
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `Token` | `string` | Yes | Discord bot token |
-| `GuildID` | `string` | No | Restrict to specific guild |
+| `GuildID` | `string` | No | Handle messages and commands from this guild only; DMs always pass |
 | `Logger` | `*slog.Logger` | No | Logger instance |
 | `Voice` | `*VoiceConfig` | No | Voice channel configuration |
+| `Commands` | `[]*discordgo.ApplicationCommand` | No | Slash commands to register on `Connect` |
 
 ## Getting a Bot Token
 
@@ -121,6 +122,72 @@ router.Send(ctx, "discord", channelID, provider.OutgoingMessage{
     }},
 })
 ```
+
+Media with `Data` is sent as a file attachment, which Discord previews for
+images, video and audio. An image given only by `URL` becomes an embed,
+with `Caption` as its description. Other media given only by `URL` is
+appended to the message text, and Discord unfurls the link.
+
+Received attachments arrive in `IncomingMessage.Media` with their URL,
+filename, MIME type and a media type taken from the MIME type. Their bytes
+are not downloaded.
+
+### Slash Commands
+
+Commands in `Config.Commands` are registered when the provider connects:
+in the guild when `GuildID` is set, which takes effect at once, or
+globally, which can take up to an hour. A failed registration is logged
+and the provider stays connected.
+
+```go
+p, err := discord.New(discord.Config{
+    Token:   os.Getenv("DISCORD_TOKEN"),
+    GuildID: os.Getenv("DISCORD_GUILD_ID"),
+    Commands: []*discordgo.ApplicationCommand{{
+        Name:        "ask",
+        Description: "Ask the bot a question",
+        Options: []*discordgo.ApplicationCommandOption{{
+            Type:        discordgo.ApplicationCommandOptionString,
+            Name:        "message",
+            Description: "Your question",
+            Required:    true,
+        }},
+    }},
+})
+```
+
+An invocation is acknowledged at once, since Discord expects a response
+within 3 seconds, and then reaches the same `OnMessage` handlers as a text
+message. A single string option becomes the message content as written, so
+`/ask message:hello` reads as `hello`; other options become `name: value`
+pairs.
+
+### HTTP Interactions Endpoint
+
+Instead of receiving commands over the gateway, Discord can POST them to a
+URL. `WebhookHandler` serves that endpoint, verifying each request's
+Ed25519 signature with the application's public key (Developer Portal,
+**General Information**):
+
+```go
+h, err := p.WebhookHandler(os.Getenv("DISCORD_PUBLIC_KEY"))
+if err != nil {
+    return err
+}
+http.Handle("/discord/interactions", h)
+```
+
+Set the URL as the application's **Interactions Endpoint URL**. The
+handler answers Discord's verification ping and acknowledges each command,
+then dispatches it to `OnMessage`. Replies still go through `Send`, which
+uses the bot's gateway session, so the provider must still be connected.
+
+### Message Events
+
+Edits, deletions and reactions arrive as provider events
+(`EventTypeMessageEdited`, `EventTypeMessageDeleted`, `EventTypeReaction`)
+through `OnEvent`, not as messages. They need the message reaction gateway
+intents, which the provider requests.
 
 ### Reply to Messages
 
