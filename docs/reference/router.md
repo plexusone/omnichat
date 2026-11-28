@@ -190,11 +190,35 @@ router.OnMessage(provider.All(), func(ctx context.Context, msg provider.Incoming
 Set an agent for processing messages:
 
 ```go
-type Agent interface {
-    Process(ctx context.Context, input string) (string, error)
+type AgentProcessor interface {
+    Process(ctx context.Context, sessionID, content string) (string, error)
 }
 
 router.SetAgent(myAgent)
+router.OnMessage(provider.All(), router.ProcessWithAgent())
+```
+
+### Media and Text-Only Agents
+
+An agent that can read images or other media implements
+`MediaAgentProcessor` as well. The router then hands it the whole message,
+with its `Media`, whenever the message has text or media:
+
+```go
+type MediaAgentProcessor interface {
+    AgentProcessor
+    ProcessMessage(ctx context.Context, sessionID string, msg provider.IncomingMessage) (string, error)
+}
+```
+
+A text-only agent never sees a message that holds only media, such as an
+image without a caption. The sender gets a short reply instead of silence:
+`DefaultUnsupportedMediaReply` from `ProcessWithAgent`, or
+`DefaultUnsupportedMediaReplyVoice` from `ProcessWithVoice`. Change it, or
+send none with an empty string:
+
+```go
+router.SetUnsupportedMediaReply("I can only read text for now.")
 ```
 
 ### ProcessWithVoice

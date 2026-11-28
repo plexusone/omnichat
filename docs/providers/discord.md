@@ -29,6 +29,7 @@ p, err := discord.New(discord.Config{
 | `Logger` | `*slog.Logger` | No | Logger instance |
 | `Voice` | `*VoiceConfig` | No | Voice channel configuration |
 | `Commands` | `[]*discordgo.ApplicationCommand` | No | Slash commands to register on `Connect` |
+| `MaxMediaBytes` | `int64` | No | Largest image, audio or voice attachment downloaded into `Media.Data` (default 20 MB; negative downloads none) |
 
 ## Getting a Bot Token
 
@@ -129,8 +130,11 @@ with `Caption` as its description. Other media given only by `URL` is
 appended to the message text, and Discord unfurls the link.
 
 Received attachments arrive in `IncomingMessage.Media` with their URL,
-filename, MIME type and a media type taken from the MIME type. Their bytes
-are not downloaded.
+filename, MIME type and a media type taken from the MIME type. The audio of
+a Discord voice message is `MediaTypeVoice`. The provider downloads images,
+audio and voice messages up to `MaxMediaBytes` into `Data`, so handlers
+such as `ProcessWithVoice` can transcribe them; other attachments, and any
+that fail to download, keep their URL only.
 
 ### Slash Commands
 

@@ -25,6 +25,7 @@ p, err := telegram.New(telegram.Config{
 |-------|------|----------|-------------|
 | `Token` | `string` | Yes | Bot token from BotFather |
 | `Logger` | `*slog.Logger` | No | Logger instance |
+| `MaxMediaBytes` | `int64` | No | Largest attachment downloaded into `Media.Data` (default 20 MB, the Bot API's limit; negative downloads none) |
 
 ## Getting a Bot Token
 
@@ -120,6 +121,25 @@ router.OnMessage(provider.All(), func(ctx context.Context, msg provider.Incoming
 })
 ```
 
+### Receiving Media
+
+Photos, voice notes, audio, video, video notes, animations, stickers and
+documents reach `OnMessage` like text, with the caption as `Content` and
+the attachment in `Media`:
+
+| Telegram | `Media.Type` |
+|----------|--------------|
+| Photo, sticker | `image` |
+| Voice note | `voice` |
+| Audio | `audio` |
+| Video, video note, animation | `video` |
+| Document | `document` |
+
+The provider downloads the file into `Media.Data`, since Telegram's file
+links carry the bot token and cannot be handed on. A file over
+`MaxMediaBytes`, or one that fails to download, arrives without `Data` and
+is logged.
+
 ## Message Mapping
 
 | Telegram | OmniChat |
@@ -128,9 +148,9 @@ router.OnMessage(provider.All(), func(ctx context.Context, msg provider.Incoming
 | Message ID | `ID` |
 | From ID | `SenderID` |
 | From FirstName | `SenderName` |
-| Text | `Content` |
+| Text, or the media's caption | `Content` |
 | ReplyToMessage | `ReplyTo` |
-| Photo/Document/Audio | `Media` |
+| Photo, voice, audio, video, document, sticker | `Media` |
 | Private chat | `IsDM = true` |
 
 ## Bot Commands

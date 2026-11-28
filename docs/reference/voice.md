@@ -62,12 +62,13 @@ Incoming Message
        │
        ▼
 ┌──────────────┐
-│ Has Voice?   │──No──▶ Process as text
-└──────┬───────┘
+│ Has Voice    │──No──▶ Process as text (or the
+│ with Data?   │        unsupported-media reply
+└──────┬───────┘        if there is no text)
        │ Yes
        ▼
 ┌──────────────┐
-│ Transcribe   │
+│ Transcribe   │  caption + transcript
 └──────┬───────┘
        │
        ▼
@@ -225,7 +226,12 @@ func (p *ElevenLabsVoiceProcessor) SynthesizeSpeech(ctx context.Context, text st
 
 ## Receiving Voice Messages
 
-Voice messages arrive in the `Media` field:
+Voice messages arrive in the `Media` field, with the audio in `Data`: the
+WhatsApp, Telegram and Discord providers download it. `ProcessWithVoice`
+transcribes the first voice or audio attachment, adds the transcript to any
+caption, and passes the rest of the message on. A voice attachment without
+`Data` is treated as other media, so the sender gets the unsupported-media
+reply rather than nothing.
 
 ```go
 router.OnMessage(provider.All(), func(ctx context.Context, msg provider.IncomingMessage) error {
@@ -266,8 +272,8 @@ router.Send(ctx, "whatsapp", chatID, provider.OutgoingMessage{
 | Platform | Receive Voice | Send Voice |
 |----------|--------------|------------|
 | WhatsApp | Yes | Yes (PTT) |
-| Telegram | Yes | Yes |
-| Discord | Limited | Limited |
+| Telegram | Yes (voice notes and audio) | Yes |
+| Discord | Yes (voice messages and audio attachments) | Limited |
 | Slack | No | No |
 | Gmail | No | No |
 
