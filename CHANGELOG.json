@@ -8,6 +8,45 @@
   "maintainers": ["grokify", "johncwang@gmail.com"],
   "releases": [
     {
+      "version": "v0.9.0",
+      "date": "2026-11-28",
+      "highlights": [
+        { "description": "Notices: package `notify` posts alerts to a Slack or Discord incoming webhook, chosen by the URL" },
+        { "description": "Discord slash commands, an HTTP interactions endpoint, media attachments and message events" }
+      ],
+      "added": [
+        { "description": "Package `notify`: `NewWebhook` posts a `Notice` (title, text, fields, level) to a Slack, Discord or generic JSON webhook, chosen by the URL's host; markup is escaped, Discord mentions are disabled and errors never include the URL" },
+        { "description": "Discord `Config.Commands` registers slash commands on `Connect` (guild-scoped with `GuildID`, otherwise global) and routes invocations to `OnMessage`", "commit": "269364c" },
+        { "description": "Discord `WebhookHandler` serves the HTTP Interactions Endpoint, verifying Ed25519 signatures with the application's public key", "commit": "ff5ddd3" },
+        { "description": "Discord sends `OutgoingMessage.Media` as attachments or embeds and maps received attachments to `IncomingMessage.Media`", "commit": "422fe1d" },
+        { "description": "Discord message edits, deletions and reactions arrive as provider events", "commit": "ca872e9" }
+      ],
+      "fixed": [
+        { "description": "Discord `GuildID` is enforced: messages and commands from other guilds are ignored, while DMs pass", "commit": "ca872e9" }
+      ],
+      "documentation": [
+        { "description": "Notices reference page, and Discord slash commands, interactions endpoint, media and message events" }
+      ],
+      "dependencies": [
+        { "description": "Bump `modernc.org/sqlite` from 1.54.0 to 1.56.0", "commit": "8b07cf4" },
+        { "description": "Bump `go.mau.fi/whatsmeow` and indirect dependencies to latest", "commit": "f14d86a" }
+      ]
+    },
+    {
+      "version": "v0.8.1",
+      "date": "2026-07-18",
+      "fixed": [
+        { "description": "Discord messages over the 2,000-character limit are split", "commit": "e7654e2" }
+      ],
+      "dependencies": [
+        { "description": "Bump `github.com/plexusone/omni-google` from 0.5.0 to 0.7.0", "commit": "81e258d" },
+        { "description": "Bump `github.com/plexusone/omni-twilio` from 0.6.0 to 0.9.0", "commit": "ff0d028" },
+        { "description": "Bump `github.com/slack-go/slack` from 0.26.0 to 0.27.0", "commit": "c4c0834" },
+        { "description": "Bump `modernc.org/sqlite` from 1.52.0 to 1.54.0", "commit": "80d8809" },
+        { "description": "Bump `go.mau.fi/whatsmeow` to latest", "commit": "bf3daba" }
+      ]
+    },
+    {
       "version": "v0.8.0",
       "date": "2026-06-15",
       "highlights": [
