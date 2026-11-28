@@ -12,9 +12,13 @@
       "date": "2026-11-28",
       "highlights": [
         { "description": "Notices: package `notify` posts alerts to a Slack or Discord incoming webhook, chosen by the URL" },
-        { "description": "Discord slash commands, an HTTP interactions endpoint, media attachments and message events" }
+        { "description": "Discord slash commands, an HTTP interactions endpoint, media attachments and message events" },
+        { "description": "Bots answer image and voice messages on Telegram and Discord instead of ignoring them" }
       ],
       "added": [
+        { "description": "`MediaAgentProcessor`: an agent that reads media receives the whole message, with its `Media`, from `ProcessWithAgent` and `ProcessWithVoice`" },
+        { "description": "`Router.SetUnsupportedMediaReply` sets the reply a text-only agent's sender gets for a message holding only media" },
+        { "description": "Telegram and Discord `Config.MaxMediaBytes` bounds the attachments downloaded into `Media.Data` (default 20 MB; negative downloads none)" },
         { "description": "Package `notify`: `NewWebhook` posts a `Notice` (title, text, fields, level) to a Slack, Discord or generic JSON webhook, chosen by the URL's host; markup is escaped, Discord mentions are disabled and errors never include the URL" },
         { "description": "Discord `Config.Commands` registers slash commands on `Connect` (guild-scoped with `GuildID`, otherwise global) and routes invocations to `OnMessage`", "commit": "269364c" },
         { "description": "Discord `WebhookHandler` serves the HTTP Interactions Endpoint, verifying Ed25519 signatures with the application's public key", "commit": "ff5ddd3" },
@@ -22,14 +26,23 @@
         { "description": "Discord message edits, deletions and reactions arrive as provider events", "commit": "ca872e9" }
       ],
       "fixed": [
-        { "description": "Discord `GuildID` is enforced: messages and commands from other guilds are ignored, while DMs pass", "commit": "ca872e9" }
+        { "description": "Discord `GuildID` is enforced: messages and commands from other guilds are ignored, while DMs pass", "commit": "ca872e9" },
+        { "description": "Telegram receives photos, voice notes, audio, video, animations, stickers and documents, with the caption as `Content` and the file downloaded into `Media` (#34)" },
+        { "description": "Discord downloads image, audio and voice attachments into `Media.Data`, and a voice message's audio is `MediaTypeVoice` (#34)" },
+        { "description": "`ProcessWithAgent` and `ProcessWithVoice` reply to a message holding only media instead of dropping it, and `ProcessWithVoice` no longer fails on a voice attachment without data (#34)" },
+        { "description": "`ProcessWithVoice` keeps a voice message's caption alongside its transcript" }
       ],
       "documentation": [
-        { "description": "Notices reference page, and Discord slash commands, interactions endpoint, media and message events" }
+        { "description": "Notices reference page, and Discord slash commands, interactions endpoint, media and message events" },
+        { "description": "Receiving media on Telegram and Discord, media-reading agents and the unsupported-media reply" }
       ],
       "dependencies": [
-        { "description": "Bump `modernc.org/sqlite` from 1.54.0 to 1.56.0", "commit": "8b07cf4" },
-        { "description": "Bump `go.mau.fi/whatsmeow` and indirect dependencies to latest", "commit": "f14d86a" }
+        { "description": "Bump `modernc.org/sqlite` from 1.54.0 to 1.57.0", "commit": "5838d1d" },
+        { "description": "Bump `github.com/slack-go/slack` from 0.27.0 to 0.29.0", "commit": "fa8743f" },
+        { "description": "Bump `github.com/grokify/mogo` from 0.74.6 to 0.74.7", "commit": "27b7af9" },
+        { "description": "Bump `github.com/ergochat/irc-go` from 0.6.0 to 0.7.0", "commit": "044ec89" },
+        { "description": "Bump `google.golang.org/protobuf` from 1.36.11 to 1.36.12", "commit": "377572f" },
+        { "description": "Bump `go.mau.fi/whatsmeow` and indirect dependencies to latest", "commit": "128c336" }
       ]
     },
     {
