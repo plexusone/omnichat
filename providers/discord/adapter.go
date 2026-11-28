@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -34,6 +35,12 @@ type Provider struct {
 
 	// Slash commands (RMI-OMNIAGENT-013), registered on Connect.
 	commands []*discordgo.ApplicationCommand
+
+	// maxMediaBytes bounds a downloaded attachment; negative downloads
+	// none.
+	maxMediaBytes int64
+	// httpClient downloads attachments.
+	httpClient *http.Client
 }
 
 // Config configures the Discord provider.
@@ -51,6 +58,13 @@ type Config struct {
 	// through the same OnMessage handler as regular text messages — see
 	// handleInteraction's doc comment.
 	Commands []*discordgo.ApplicationCommand
+
+	// MaxMediaBytes bounds the image, audio and voice attachments the
+	// provider downloads into IncomingMessage.Media's Data, so handlers
+	// such as Router.ProcessWithVoice can use them. Larger attachments,
+	// and other kinds, arrive with their URL only. Default:
+	// DefaultMaxMediaBytes; negative downloads none.
+	MaxMediaBytes int64
 }
 
 // New creates a new Discord provider.
@@ -62,12 +76,18 @@ func New(config Config) (*Provider, error) {
 		config.Logger = slog.Default()
 	}
 
+	if config.MaxMediaBytes == 0 {
+		config.MaxMediaBytes = DefaultMaxMediaBytes
+	}
+
 	return &Provider{
-		token:       config.Token,
-		guildID:     config.GuildID,
-		logger:      config.Logger,
-		voiceConfig: config.Voice,
-		commands:    config.Commands,
+		token:         config.Token,
+		guildID:       config.GuildID,
+		logger:        config.Logger,
+		voiceConfig:   config.Voice,
+		commands:      config.Commands,
+		maxMediaBytes: config.MaxMediaBytes,
+		httpClient:    &http.Client{Timeout: mediaDownloadTimeout},
 	}, nil
 }
 
@@ -101,6 +121,7 @@ func (p *Provider) Connect(ctx context.Context) error {
 
 		if p.messageHandler != nil {
 			msg := p.convertIncoming(m)
+			p.downloadMedia(ctx, msg.Media)
 			if err := p.messageHandler(ctx, msg); err != nil {
 				p.logger.Error("message handler error", "error", err)
 			}
@@ -399,7 +420,7 @@ func (p *Provider) convertIncoming(m *discordgo.MessageCreate) provider.Incoming
 		SenderID:     m.Author.ID,
 		SenderName:   m.Author.Username,
 		Content:      m.Content,
-		Media:        convertAttachments(m.Attachments),
+		Media:        convertAttachments(m.Attachments, m.Flags&discordgo.MessageFlagsIsVoiceMessage != 0),
 		ReplyTo:      getReplyTo(m),
 		Timestamp:    m.Timestamp,
 		Metadata: map[string]any{
@@ -409,20 +430,22 @@ func (p *Provider) convertIncoming(m *discordgo.MessageCreate) provider.Incoming
 	}
 }
 
-// convertAttachments maps Discord message attachments to provider.Media.
-// Attachments are always remote (Discord-hosted URLs) at this point —
-// downloading the bytes, if a caller needs them, is left to the caller
-// rather than done unconditionally here, since not every consumer of an
-// IncomingMessage needs the media bytes and a fetch-on-receive would be a
-// surprising, unavoidable network call for callers that don't.
-func convertAttachments(attachments []*discordgo.MessageAttachment) []provider.Media {
+// convertAttachments maps Discord message attachments to provider.Media,
+// with their Discord-hosted URLs; downloadMedia fills in the bytes of the
+// kinds handlers read. The audio of a voice message (voice true) is
+// MediaTypeVoice.
+func convertAttachments(attachments []*discordgo.MessageAttachment, voice bool) []provider.Media {
 	if len(attachments) == 0 {
 		return nil
 	}
 	media := make([]provider.Media, 0, len(attachments))
 	for _, a := range attachments {
+		t := mediaTypeForContentType(a.ContentType)
+		if voice && t == provider.MediaTypeAudio {
+			t = provider.MediaTypeVoice
+		}
 		media = append(media, provider.Media{
-			Type:     mediaTypeForContentType(a.ContentType),
+			Type:     t,
 			URL:      a.URL,
 			MimeType: a.ContentType,
 			Filename: a.Filename,

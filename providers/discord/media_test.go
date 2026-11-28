@@ -1,7 +1,10 @@
 package discord
 
 import (
+	"context"
 	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/bwmarrin/discordgo"
@@ -134,7 +137,7 @@ func TestConvertAttachments(t *testing.T) {
 		{URL: "https://cdn.discordapp.com/a.png", Filename: "a.png", ContentType: "image/png"},
 		{URL: "https://cdn.discordapp.com/b.pdf", Filename: "b.pdf", ContentType: "application/pdf"},
 	}
-	media := convertAttachments(attachments)
+	media := convertAttachments(attachments, false)
 
 	if len(media) != 2 {
 		t.Fatalf("len(media) = %d, want 2", len(media))
@@ -148,7 +151,77 @@ func TestConvertAttachments(t *testing.T) {
 }
 
 func TestConvertAttachments_Empty(t *testing.T) {
-	if got := convertAttachments(nil); got != nil {
+	if got := convertAttachments(nil, false); got != nil {
 		t.Errorf("convertAttachments(nil) = %v, want nil", got)
+	}
+}
+
+func TestConvertAttachments_VoiceMessage(t *testing.T) {
+	attachments := []*discordgo.MessageAttachment{
+		{URL: "https://cdn.discordapp.com/voice-message.ogg", Filename: "voice-message.ogg", ContentType: "audio/ogg"},
+	}
+	if got := convertAttachments(attachments, true)[0].Type; got != provider.MediaTypeVoice {
+		t.Errorf("voice message type = %q, want voice", got)
+	}
+	if got := convertAttachments(attachments, false)[0].Type; got != provider.MediaTypeAudio {
+		t.Errorf("audio file type = %q, want audio", got)
+	}
+}
+
+// attachmentServer is an http.RoundTripper serving attachment bodies by
+// URL, so download tests need no listening socket.
+type attachmentServer map[string]string
+
+func (s attachmentServer) RoundTrip(req *http.Request) (*http.Response, error) {
+	body, ok := s[req.URL.String()]
+	if !ok {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)),
+		ContentLength: int64(len(body)), Header: http.Header{}}, nil
+}
+
+func TestDownloadMedia(t *testing.T) {
+	p, err := New(Config{Token: "t", MaxMediaBytes: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.httpClient = &http.Client{Transport: attachmentServer{
+		"https://cdn.discordapp.com/v.ogg":   "voice",
+		"https://cdn.discordapp.com/a.png":   "png",
+		"https://cdn.discordapp.com/big.png": "0123456789abc",
+		"https://cdn.discordapp.com/d.pdf":   "pdf",
+	}}
+	media := []provider.Media{
+		{Type: provider.MediaTypeVoice, URL: "https://cdn.discordapp.com/v.ogg"},
+		{Type: provider.MediaTypeImage, URL: "https://cdn.discordapp.com/a.png"},
+		{Type: provider.MediaTypeImage, URL: "https://cdn.discordapp.com/big.png"},
+		{Type: provider.MediaTypeDocument, URL: "https://cdn.discordapp.com/d.pdf"},
+		{Type: provider.MediaTypeImage, URL: "https://cdn.discordapp.com/missing.png"},
+		{Type: provider.MediaTypeImage, URL: "http://cdn.discordapp.com/a.png"},
+	}
+	p.downloadMedia(context.Background(), media)
+
+	want := []string{"voice", "png", "", "", "", ""}
+	for i, w := range want {
+		if string(media[i].Data) != w {
+			t.Errorf("media[%d].Data = %q, want %q", i, media[i].Data, w)
+		}
+		if media[i].URL == "" {
+			t.Errorf("media[%d] lost its URL", i)
+		}
+	}
+}
+
+func TestDownloadMedia_Disabled(t *testing.T) {
+	p, err := New(Config{Token: "t", MaxMediaBytes: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.httpClient = &http.Client{Transport: attachmentServer{"https://cdn.discordapp.com/v.ogg": "voice"}}
+	media := []provider.Media{{Type: provider.MediaTypeVoice, URL: "https://cdn.discordapp.com/v.ogg"}}
+	p.downloadMedia(context.Background(), media)
+	if media[0].Data != nil {
+		t.Errorf("downloaded with MaxMediaBytes -1: %q", media[0].Data)
 	}
 }
