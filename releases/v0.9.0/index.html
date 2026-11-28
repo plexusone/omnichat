@@ -916,6 +916,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#image-and-voice-messages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Image and Voice Messages
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Image and Voice Messages">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#agents-that-read-media" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents That Read Media
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#new-features" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1331,6 +1359,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#image-and-voice-messages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Image and Voice Messages
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Image and Voice Messages">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#agents-that-read-media" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents That Read Media
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#new-features" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1428,28 +1484,66 @@
 <p>This release adds notices, short messages such as operational alerts posted
 to a Slack or Discord incoming webhook without a bot, and brings slash
 commands, an HTTP interactions endpoint, media and message events to the
-Discord provider.</p>
+Discord provider. Bots now answer image and voice messages on Telegram and
+Discord, which they ignored before.</p>
 <h2 id="highlights">Highlights<a class="headerlink" href="#highlights" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Notices:</strong> package <code>notify</code> posts alerts to a Slack or Discord incoming
   webhook, chosen by the URL</li>
 <li><strong>Discord</strong> slash commands, an HTTP interactions endpoint, media
   attachments and message events</li>
+<li><strong>Image and voice messages are answered</strong> on Telegram and Discord
+  (<a href="https://github.com/plexusone/omnichat/issues/34">#34</a>)</li>
 </ul>
+<h2 id="image-and-voice-messages">Image and Voice Messages<a class="headerlink" href="#image-and-voice-messages" title="Permanent link">&para;</a></h2>
+<p>A bot built on the router stayed silent when sent an image or a voice
+message on Telegram or Discord. Four things combined:</p>
+<ul>
+<li><strong>Telegram</strong> handled text only, so other messages never reached
+  <code>OnMessage</code>. It now receives photos, voice notes, audio, video, video
+  notes, animations, stickers and documents, with the caption as <code>Content</code>
+  and the file downloaded into <code>Media</code>.</li>
+<li><strong>Discord</strong> passed attachments as links, and <code>ProcessWithVoice</code> needs the
+  audio itself. Image, audio and voice attachments are now downloaded into
+  <code>Media.Data</code>, and a Discord voice message's audio is <code>MediaTypeVoice</code>.</li>
+<li><strong><code>ProcessWithVoice</code></strong> failed on a voice attachment without data. It now
+  treats one as other media.</li>
+<li><strong>Image-only messages</strong> reached a text-only agent as empty text. They now
+  go to an agent that reads media, or get a short reply.</li>
+</ul>
+<p>Both providers take <code>MaxMediaBytes</code> (default 20 MB; negative downloads
+none). An attachment over the limit, or one that fails to download, still
+arrives, without <code>Data</code>.</p>
+<h3 id="agents-that-read-media">Agents That Read Media<a class="headerlink" href="#agents-that-read-media" title="Permanent link">&para;</a></h3>
+<p>An agent that implements <code>MediaAgentProcessor</code> receives the whole message,
+with its <code>Media</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kd">func</span><span class="w"> </span><span class="p">(</span><span class="nx">a</span><span class="w"> </span><span class="o">*</span><span class="nx">Agent</span><span class="p">)</span><span class="w"> </span><span class="nx">ProcessMessage</span><span class="p">(</span><span class="nx">ctx</span><span class="w"> </span><span class="nx">context</span><span class="p">.</span><span class="nx">Context</span><span class="p">,</span><span class="w"> </span><span class="nx">sessionID</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="nx">msg</span><span class="w"> </span><span class="nx">provider</span><span class="p">.</span><span class="nx">IncomingMessage</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="nx">_</span><span class="p">,</span><span class="w"> </span><span class="nx">m</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="k">range</span><span class="w"> </span><span class="nx">msg</span><span class="p">.</span><span class="nx">Media</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="nx">m</span><span class="p">.</span><span class="nx">Type</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nx">provider</span><span class="p">.</span><span class="nx">MediaTypeImage</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">            </span><span class="c1">// m.Data, m.MimeType: pass the image to a vision model</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">        </span><span class="p">}</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nx">a</span><span class="p">.</span><span class="nx">reply</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">sessionID</span><span class="p">,</span><span class="w"> </span><span class="nx">msg</span><span class="p">.</span><span class="nx">Content</span><span class="p">)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">}</span>
+</code></pre></div>
+<p>A text-only agent's sender gets <code>DefaultUnsupportedMediaReply</code> ("Sorry, I
+can only read text messages.") or, from <code>ProcessWithVoice</code>,
+<code>DefaultUnsupportedMediaReplyVoice</code>. <code>Router.SetUnsupportedMediaReply</code>
+changes it; an empty string sends none.</p>
 <h2 id="new-features">New Features<a class="headerlink" href="#new-features" title="Permanent link">&para;</a></h2>
 <h3 id="notices">Notices<a class="headerlink" href="#notices" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="s">&quot;github.com/plexusone/omnichat/notify&quot;</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nx">n</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">notify</span><span class="p">.</span><span class="nx">NewWebhook</span><span class="p">(</span><span class="nx">os</span><span class="p">.</span><span class="nx">Getenv</span><span class="p">(</span><span class="s">&quot;ALERT_WEBHOOK_URL&quot;</span><span class="p">))</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="k">if</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nx">err</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">}</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="nx">err</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="nx">n</span><span class="p">.</span><span class="nx">Notify</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">notify</span><span class="p">.</span><span class="nx">Notice</span><span class="p">{</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">    </span><span class="nx">Title</span><span class="p">:</span><span class="w">  </span><span class="s">&quot;Sign-in mail halted&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">    </span><span class="nx">Text</span><span class="p">:</span><span class="w">   </span><span class="s">&quot;The hourly budget was used up.&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">    </span><span class="nx">Fields</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="nx">notify</span><span class="p">.</span><span class="nx">Field</span><span class="p">{{</span><span class="nx">Name</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;Sent&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">Value</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;20 of 20&quot;</span><span class="p">}},</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">    </span><span class="nx">Level</span><span class="p">:</span><span class="w">  </span><span class="nx">notify</span><span class="p">.</span><span class="nx">LevelCritical</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">})</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="s">&quot;github.com/plexusone/omnichat/notify&quot;</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nx">n</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">notify</span><span class="p">.</span><span class="nx">NewWebhook</span><span class="p">(</span><span class="nx">os</span><span class="p">.</span><span class="nx">Getenv</span><span class="p">(</span><span class="s">&quot;ALERT_WEBHOOK_URL&quot;</span><span class="p">))</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="k">if</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nx">err</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">}</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="nx">err</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="nx">n</span><span class="p">.</span><span class="nx">Notify</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">notify</span><span class="p">.</span><span class="nx">Notice</span><span class="p">{</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">    </span><span class="nx">Title</span><span class="p">:</span><span class="w">  </span><span class="s">&quot;Sign-in mail halted&quot;</span><span class="p">,</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">    </span><span class="nx">Text</span><span class="p">:</span><span class="w">   </span><span class="s">&quot;The hourly budget was used up.&quot;</span><span class="p">,</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">    </span><span class="nx">Fields</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="nx">notify</span><span class="p">.</span><span class="nx">Field</span><span class="p">{{</span><span class="nx">Name</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;Sent&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">Value</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;20 of 20&quot;</span><span class="p">}},</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">    </span><span class="nx">Level</span><span class="p">:</span><span class="w">  </span><span class="nx">notify</span><span class="p">.</span><span class="nx">LevelCritical</span><span class="p">,</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="p">})</span>
 </code></pre></div>
 <ul>
 <li>The URL's host picks the service: <code>hooks.slack.com</code> is Slack,
@@ -1483,14 +1577,26 @@ Discord provider.</p>
 </ul>
 <h2 id="dependencies">Dependencies<a class="headerlink" href="#dependencies" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Bump <code>modernc.org/sqlite</code> from 1.54.0 to 1.56.0</li>
+<li>Bump <code>modernc.org/sqlite</code> from 1.54.0 to 1.57.0</li>
+<li>Bump <code>github.com/slack-go/slack</code> from 0.27.0 to 0.29.0</li>
+<li>Bump <code>github.com/grokify/mogo</code> from 0.74.6 to 0.74.7</li>
+<li>Bump <code>github.com/ergochat/irc-go</code> from 0.6.0 to 0.7.0</li>
+<li>Bump <code>google.golang.org/protobuf</code> from 1.36.11 to 1.36.12</li>
 <li>Bump <code>go.mau.fi/whatsmeow</code> and indirect dependencies to latest</li>
 </ul>
 <h2 id="upgrade-guide">Upgrade Guide<a class="headerlink" href="#upgrade-guide" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>go<span class="w"> </span>get<span class="w"> </span>github.com/plexusone/omnichat@v0.9.0
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>go<span class="w"> </span>get<span class="w"> </span>github.com/plexusone/omnichat@v0.9.0
 </code></pre></div>
-<p>A Discord bot with <code>GuildID</code> set no longer handles messages from other
-guilds. Leave <code>GuildID</code> empty to serve every guild the bot is in.</p>
+<ul>
+<li>A Discord bot with <code>GuildID</code> set no longer handles messages from other
+  guilds. Leave <code>GuildID</code> empty to serve every guild the bot is in.</li>
+<li>Telegram and Discord bots now receive media messages and download their
+  attachments. A handler that assumed every message has text should check
+  <code>Content</code> and <code>Media</code>; set <code>MaxMediaBytes: -1</code> to keep attachments as
+  links (Discord) or without data (Telegram).</li>
+<li>A text-only agent's sender now gets a reply to a media-only message.
+  Call <code>SetUnsupportedMediaReply("")</code> to keep the old silence.</li>
+</ul>
 
 
 

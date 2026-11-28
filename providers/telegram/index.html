@@ -586,6 +586,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#receiving-media" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Receiving Media
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1592,6 +1603,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#receiving-media" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Receiving Media
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1836,6 +1858,12 @@
 <td>No</td>
 <td>Logger instance</td>
 </tr>
+<tr>
+<td><code>MaxMediaBytes</code></td>
+<td><code>int64</code></td>
+<td>No</td>
+<td>Largest attachment downloaded into <code>Media.Data</code> (default 20 MB, the Bot API's limit; negative downloads none)</td>
+</tr>
 </tbody>
 </table>
 <h2 id="getting-a-bot-token">Getting a Bot Token<a class="headerlink" href="#getting-a-bot-token" title="Permanent link">&para;</a></h2>
@@ -1922,6 +1950,44 @@
 <a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">    </span><span class="p">})</span>
 <a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="p">})</span>
 </code></pre></div>
+<h3 id="receiving-media">Receiving Media<a class="headerlink" href="#receiving-media" title="Permanent link">&para;</a></h3>
+<p>Photos, voice notes, audio, video, video notes, animations, stickers and
+documents reach <code>OnMessage</code> like text, with the caption as <code>Content</code> and
+the attachment in <code>Media</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Telegram</th>
+<th><code>Media.Type</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Photo, sticker</td>
+<td><code>image</code></td>
+</tr>
+<tr>
+<td>Voice note</td>
+<td><code>voice</code></td>
+</tr>
+<tr>
+<td>Audio</td>
+<td><code>audio</code></td>
+</tr>
+<tr>
+<td>Video, video note, animation</td>
+<td><code>video</code></td>
+</tr>
+<tr>
+<td>Document</td>
+<td><code>document</code></td>
+</tr>
+</tbody>
+</table>
+<p>The provider downloads the file into <code>Media.Data</code>, since Telegram's file
+links carry the bot token and cannot be handed on. A file over
+<code>MaxMediaBytes</code>, or one that fails to download, arrives without <code>Data</code> and
+is logged.</p>
 <h2 id="message-mapping">Message Mapping<a class="headerlink" href="#message-mapping" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -1948,7 +2014,7 @@
 <td><code>SenderName</code></td>
 </tr>
 <tr>
-<td>Text</td>
+<td>Text, or the media's caption</td>
 <td><code>Content</code></td>
 </tr>
 <tr>
@@ -1956,7 +2022,7 @@
 <td><code>ReplyTo</code></td>
 </tr>
 <tr>
-<td>Photo/Document/Audio</td>
+<td>Photo, voice, audio, video, document, sticker</td>
 <td><code>Media</code></td>
 </tr>
 <tr>

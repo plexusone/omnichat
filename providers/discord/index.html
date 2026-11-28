@@ -1975,6 +1975,12 @@
 <td>No</td>
 <td>Slash commands to register on <code>Connect</code></td>
 </tr>
+<tr>
+<td><code>MaxMediaBytes</code></td>
+<td><code>int64</code></td>
+<td>No</td>
+<td>Largest image, audio or voice attachment downloaded into <code>Media.Data</code> (default 20 MB; negative downloads none)</td>
+</tr>
 </tbody>
 </table>
 <h2 id="getting-a-bot-token">Getting a Bot Token<a class="headerlink" href="#getting-a-bot-token" title="Permanent link">&para;</a></h2>
@@ -2067,8 +2073,11 @@ images, video and audio. An image given only by <code>URL</code> becomes an embe
 with <code>Caption</code> as its description. Other media given only by <code>URL</code> is
 appended to the message text, and Discord unfurls the link.</p>
 <p>Received attachments arrive in <code>IncomingMessage.Media</code> with their URL,
-filename, MIME type and a media type taken from the MIME type. Their bytes
-are not downloaded.</p>
+filename, MIME type and a media type taken from the MIME type. The audio of
+a Discord voice message is <code>MediaTypeVoice</code>. The provider downloads images,
+audio and voice messages up to <code>MaxMediaBytes</code> into <code>Data</code>, so handlers
+such as <code>ProcessWithVoice</code> can transcribe them; other attachments, and any
+that fail to download, keep their URL only.</p>
 <h3 id="slash-commands">Slash Commands<a class="headerlink" href="#slash-commands" title="Permanent link">&para;</a></h3>
 <p>Commands in <code>Config.Commands</code> are registered when the provider connects:
 in the guild when <code>GuildID</code> is set, which takes effect at once, or
