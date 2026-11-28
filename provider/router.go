@@ -12,6 +12,22 @@ type AgentProcessor interface {
 	Process(ctx context.Context, sessionID, content string) (string, error)
 }
 
+// MediaAgentProcessor is an AgentProcessor that also reads a message's
+// media, such as images. The router hands it the whole message, with its
+// Media, whenever the message has text or media. An agent that implements
+// only AgentProcessor receives text alone.
+type MediaAgentProcessor interface {
+	AgentProcessor
+	ProcessMessage(ctx context.Context, sessionID string, msg IncomingMessage) (string, error)
+}
+
+// Replies the router sends when a message holds only media that a
+// text-only agent cannot read. SetUnsupportedMediaReply replaces both.
+const (
+	DefaultUnsupportedMediaReply      = "Sorry, I can only read text messages."
+	DefaultUnsupportedMediaReplyVoice = "Sorry, I can only read text and voice messages."
+)
+
 // VoiceProcessor handles voice transcription and synthesis.
 type VoiceProcessor interface {
 	// TranscribeAudio converts audio to text.
@@ -29,6 +45,10 @@ type Router struct {
 	agent     AgentProcessor
 	logger    *slog.Logger
 	mu        sync.RWMutex
+
+	// unsupportedReply replaces the default unsupported-media replies
+	// when set; an empty string sends none.
+	unsupportedReply *string
 }
 
 // RouteHandler processes routed messages.
@@ -68,7 +88,57 @@ func (r *Router) SetAgent(agent AgentProcessor) {
 	r.agent = agent
 }
 
+// SetUnsupportedMediaReply sets the reply sent when a message holds only
+// media the agent cannot read, such as an image for a text-only agent.
+// An empty string sends no reply.
+func (r *Router) SetUnsupportedMediaReply(text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unsupportedReply = &text
+}
+
+// unsupportedMediaReply is the reply for a message the agent cannot read,
+// def unless SetUnsupportedMediaReply replaced it.
+func (r *Router) unsupportedMediaReply(def string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.unsupportedReply != nil {
+		return *r.unsupportedReply
+	}
+	return def
+}
+
+// runAgent processes msg, whose readable text is content, through agent.
+// handled is false when there was nothing to process: no text and no media.
+// A message with only media goes to a MediaAgentProcessor; for a text-only
+// agent the reply is the unsupported-media reply, which may be empty.
+func (r *Router) runAgent(ctx context.Context, agent AgentProcessor, sessionID string, msg IncomingMessage, content, unsupported string) (response string, handled bool, err error) {
+	if ma, ok := agent.(MediaAgentProcessor); ok && (content != "" || len(msg.Media) > 0) {
+		msg.Content = content
+		response, err = ma.ProcessMessage(ctx, sessionID, msg)
+		return response, true, err
+	}
+	if content == "" {
+		if len(msg.Media) == 0 {
+			r.logger.Info("message has no text or media, not processed",
+				"provider", msg.ProviderName,
+				"chat", msg.ChatID)
+			return "", false, nil
+		}
+		r.logger.Info("message has only media the agent cannot read",
+			"provider", msg.ProviderName,
+			"chat", msg.ChatID,
+			"media", len(msg.Media),
+			"media_type", string(msg.Media[0].Type))
+		return r.unsupportedMediaReply(unsupported), true, nil
+	}
+	response, err = agent.Process(ctx, sessionID, content)
+	return response, true, err
+}
+
 // ProcessWithAgent creates a message handler that processes through the agent and sends responses.
+// A message with only media goes to a MediaAgentProcessor; a text-only
+// agent's sender gets DefaultUnsupportedMediaReply instead of silence.
 func (r *Router) ProcessWithAgent() MessageHandler {
 	return func(ctx context.Context, msg IncomingMessage) error {
 		r.mu.RLock()
@@ -90,7 +160,13 @@ func (r *Router) ProcessWithAgent() MessageHandler {
 			"chat", msg.ChatID,
 			"from", msg.SenderName)
 
-		response, err := agent.Process(ctx, sessionID, msg.Content)
+		response, handled, err := r.runAgent(ctx, agent, sessionID, msg, msg.Content, DefaultUnsupportedMediaReply)
+		if !handled {
+			return nil
+		}
+		if err == nil && response == "" {
+			return nil
+		}
 		if err != nil {
 			r.logger.Error("agent processing error",
 				"provider", msg.ProviderName,
@@ -146,33 +222,42 @@ func (r *Router) ProcessWithVoice(voice VoiceProcessor) MessageHandler {
 		var incomingVoice bool
 		content := msg.Content
 
-		for _, media := range msg.Media {
-			if media.Type == MediaTypeVoice || media.Type == MediaTypeAudio {
-				incomingVoice = true
-				// Transcribe the audio
-				transcribed, err := voice.TranscribeAudio(ctx, media.Data, media.MimeType)
-				if err != nil {
-					r.logger.Error("transcription failed",
-						"provider", msg.ProviderName,
-						"chat", msg.ChatID,
-						"error", err)
-					return err
-				}
-				content = transcribed
-				r.logger.Info("voice message transcribed",
+		for i, media := range msg.Media {
+			if media.Type != MediaTypeVoice && media.Type != MediaTypeAudio {
+				continue
+			}
+			if len(media.Data) == 0 {
+				// The provider passed only a link; there is nothing to
+				// transcribe, so the message is treated as other media.
+				r.logger.Warn("voice message has no audio data to transcribe",
+					"provider", msg.ProviderName,
+					"chat", msg.ChatID)
+				continue
+			}
+			incomingVoice = true
+			// Transcribe the audio
+			transcribed, err := voice.TranscribeAudio(ctx, media.Data, media.MimeType)
+			if err != nil {
+				r.logger.Error("transcription failed",
 					"provider", msg.ProviderName,
 					"chat", msg.ChatID,
-					"text_length", len(transcribed))
-				break
+					"error", err)
+				return err
 			}
-		}
-
-		// Skip if no content to process
-		if content == "" {
-			r.logger.Debug("no content to process",
+			if content != "" && transcribed != "" {
+				content += "\n\n" + transcribed
+			} else if transcribed != "" {
+				content = transcribed
+			}
+			// The transcript stands for the audio from here on.
+			rest := make([]Media, 0, len(msg.Media)-1)
+			rest = append(rest, msg.Media[:i]...)
+			msg.Media = append(rest, msg.Media[i+1:]...)
+			r.logger.Info("voice message transcribed",
 				"provider", msg.ProviderName,
-				"chat", msg.ChatID)
-			return nil
+				"chat", msg.ChatID,
+				"text_length", len(transcribed))
+			break
 		}
 
 		r.logger.Info("processing message",
@@ -182,7 +267,13 @@ func (r *Router) ProcessWithVoice(voice VoiceProcessor) MessageHandler {
 			"voice_input", incomingVoice)
 
 		// Process through agent
-		response, err := agent.Process(ctx, sessionID, content)
+		response, handled, err := r.runAgent(ctx, agent, sessionID, msg, content, DefaultUnsupportedMediaReplyVoice)
+		if !handled {
+			return nil
+		}
+		if err == nil && response == "" {
+			return nil
+		}
 		if err != nil {
 			r.logger.Error("agent processing error",
 				"provider", msg.ProviderName,
